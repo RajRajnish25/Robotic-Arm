@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>3D CAD Pick-and-Place Robotic Arm Simulation</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #0f131a;
+      color: #e5e7eb;
+      overflow-x: hidden;
+    }
+    #viewport {
+      touch-action: none;
+      cursor: grab;
+    }
+    #viewport:active {
+      cursor: grabbing;
+    }
+    input[type="range"] {
+      accent-color: #eab308;
+    }
+    .cad-grid-bg {
+      background: radial-gradient(circle at 50% 35%, #1d2432 0%, #11151d 70%, #0b0e14 100%);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#0f131a] text-slate-100">
+
+  <!-- Top CAD Toolbar -->
+  <header class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#161b24] border-b border-slate-800">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-3 h-3 rounded-sm bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.6)] shrink-0"></div>
+      <div class="truncate">
+        <h1 class="text-sm sm:text-base font-semibold tracking-tight text-white truncate">Industry Robotic Arm — 3D Pick-and-Place Motion Study</h1>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button type="button" id="cam-iso" class="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Iso</button>
+      <button type="button" id="cam-front" class="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Front</button>
+      <button type="button" id="cam-top" class="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Top</button>
+      <button type="button" id="cam-side" class="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Side</button>
+      <span class="hidden sm:inline-block w-px h-4 bg-slate-700 mx-0.5"></span>
+      <button type="button" id="btn-wireframe" class="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Wireframe</button>
+      <button type="button" id="btn-trail" class="px-2.5 py-1 text-xs font-medium rounded bg-yellow-500/20 text-yellow-300 border border-yellow-500/50 transition">Path</button>
+      <button type="button" id="btn-explode" class="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Explode BOM</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 flex flex-col lg:flex-row min-h-0">
+    <!-- 3D Viewport -->
+    <section class="relative flex-1 min-h-[360px] lg:min-h-[540px] cad-grid-bg overflow-hidden">
+      <div id="viewport" class="w-full h-full min-h-[360px]"></div>
+
+      <!-- Top-Left Live Telemetry HUD -->
+      <div class="pointer-events-none absolute top-3 left-3 flex flex-col gap-1.5 bg-[#0f131a]/80 backdrop-blur-md border border-slate-700/70 rounded-lg px-3 py-2 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span id="hud-phase" class="font-semibold text-white">Home Pose</span>
+          <span class="text-slate-400">·</span>
+          <span id="hud-time" class="font-mono text-yellow-300">0.00 s</span>
+        </div>
+        <div class="font-mono text-[11px] text-slate-300">
+          TCP: <span id="hud-tcp">X -280 · Y 305 · Z 0 mm</span>
+        </div>
+        <div class="text-[11px] text-slate-400">
+          Drag to orbit · Scroll to zoom · Right-drag to pan
+        </div>
+      </div>
+
+      <!-- Bottom-Left Axis Legend -->
+      <div class="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 bg-[#0f131a]/75 backdrop-blur-sm border border-slate-800 rounded px-2.5 py-1 text-[11px] font-mono">
+        <span class="text-rose-400">X</span>
+        <span class="text-emerald-400">Y (Up)</span>
+        <span class="text-sky-400">Z</span>
+        <span class="text-slate-400">| Scale 1:10 (mm)</span>
+      </div>
+    </section>
+
+    <!-- Right Control Panel -->
+    <aside class="w-full lg:w-80 xl:w-96 bg-[#141923] border-t lg:border-t-0 lg:border-l border-slate-800 p-4 flex flex-col gap-4 overflow-y-auto">
+
+      <!-- Mode Switcher -->
+      <div class="grid grid-cols-2 gap-1 p-1 bg-[#0d1118] rounded-lg border border-slate-800">
+        <button type="button" id="tab-auto" class="py-1.5 text-xs font-semibold rounded-md bg-yellow-400 text-slate-950 transition">Auto Pick &amp; Place</button>
+        <button type="button" id="tab-manual" class="py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition">Manual Joint Jog</button>
+      </div>
+
+      <!-- Auto Motion Study Panel -->
+      <div id="panel-auto" class="flex flex-col gap-3">
+        <div class="flex items-center gap-2">
+          <button type="button" id="btn-play" class="flex-1 py-2 px-3 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-semibold text-xs transition">Pause</button>
+          <button type="button" id="btn-reset" class="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs border border-slate-700 transition">Reset</button>
+          <button type="button" id="btn-loop" class="py-2 px-3 rounded-lg bg-emerald-500/20 text-emerald-300 font-medium text-xs border border-emerald-500/40 transition">Loop: On</button>
+        </div>
+
+        <div class="bg-[#0d1118] rounded-lg p-3 border border-slate-800">
+          <div class="flex justify-between items-center text-xs mb-1.5">
+            <span class="text-slate-400">Motion Timeline (12.0 s)</span>
+            <span id="lbl-scrub" class="font-mono text-yellow-300">0.00 s</span>
+          </div>
+          <input id="in-timeline" type="range" min="0" max="12" step="0.02" value="0" class="w-full cursor-pointer">
+          <div class="flex justify-between text-[10px] text-slate-500 font-mono mt-1">
+            <span>0s Home</span>
+            <span>3s Grip</span>
+            <span>7s Swing</span>
+            <span>10s Drop</span>
+            <span>12s</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 bg-[#0d1118] rounded-lg px-3 py-2 border border-slate-800">
+          <span class="text-xs text-slate-400">Playback Speed</span>
+          <div class="flex gap-1">
+            <button type="button" class="speed-btn px-2 py-1 text-xs rounded bg-slate-800 text-slate-300 hover:bg-slate-700" data-speed="0.5">0.5×</button>
+            <button type="button" class="speed-btn px-2 py-1 text-xs rounded bg-yellow-400 text-slate-950 font-semibold" data-speed="1">1×</button>
+            <button type="button" class="speed-btn px-2 py-1 text-xs rounded bg-slate-800 text-slate-300 hover:bg-slate-700" data-speed="2">2×</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Manual Joint Jog Panel -->
+      <div id="panel-manual" class="hidden flex-col gap-2.5 bg-[#0d1118] rounded-lg p-3 border border-slate-800">
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">J1 Base Yaw (<span class="font-mono text-yellow-300">A02</span>)</span>
+            <span id="val-j1" class="font-mono text-slate-200">0°</span>
+          </div>
+          <input id="in-j1" type="range" min="-180" max="180" step="1" value="0" class="w-full">
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">J2 Shoulder (<span class="font-mono text-yellow-300">A03-2-1</span>)</span>
+            <span id="val-j2" class="font-mono text-slate-200">72°</span>
+          </div>
+          <input id="in-j2" type="range" min="-20" max="135" step="1" value="72" class="w-full">
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">J3 Elbow (<span class="font-mono text-yellow-300">A05-2-2</span>)</span>
+            <span id="val-j3" class="font-mono text-slate-200">-68°</span>
+          </div>
+          <input id="in-j3" type="range" min="-140" max="40" step="1" value="-68" class="w-full">
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">J4 Wrist (<span class="font-mono text-yellow-300">Head Rot ND</span>)</span>
+            <span id="val-j4" class="font-mono text-slate-200">0°</span>
+          </div>
+          <input id="in-j4" type="range" min="-90" max="90" step="1" value="0" class="w-full">
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">Gripper (<span class="font-mono text-yellow-300">Mod Clmp</span>)</span>
+            <span id="val-grip" class="font-mono text-slate-200">18 mm</span>
+          </div>
+          <input id="in-grip" type="range" min="4" max="18" step="1" value="18" class="w-full">
+        </div>
+      </div>
+
+      <!-- Live Joint Telemetry Table -->
+      <div class="bg-[#0d1118] rounded-lg p-3 border border-slate-800">
+        <div class="text-xs font-semibold text-slate-300 mb-2">Live Actuator Readout (BOM)</div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div class="bg-[#151b26] rounded p-2 border border-slate-800/80">
+            <div class="text-[10px] text-slate-400">J1 · A02 Turret</div>
+            <div id="tel-j1" class="font-mono text-sm text-white mt-0.5">0.0°</div>
+          </div>
+          <div class="bg-[#151b26] rounded p-2 border border-slate-800/80">
+            <div class="text-[10px] text-slate-400">J2 · A03-2-1</div>
+            <div id="tel-j2" class="font-mono text-sm text-white mt-0.5">72.0°</div>
+          </div>
+          <div class="bg-[#151b26] rounded p-2 border border-slate-800/80">
+            <div class="text-[10px] text-slate-400">J3 · A05-2-2</div>
+            <div id="tel-j3" class="font-mono text-sm text-white mt-0.5">-68.0°</div>
+          </div>
+          <div class="bg-[#151b26] rounded p-2 border border-slate-800/80">
+            <div class="text-[10px] text-slate-400">Mod Clmp Jaw</div>
+            <div id="tel-grip" class="font-mono text-sm text-emerald-300 mt-0.5">Open 18 mm</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SOLIDWORKS / CAD Export Actions -->
+      <div class="mt-auto flex flex-col gap-2 pt-2 border-t border-slate-800">
+        <div class="text-xs font-semibold text-slate-300">SOLIDWORKS Motion Study Export</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="btn-export-csv" class="py-2 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium border border-slate-700 transition">Download CSV</button>
+          <button type="button" id="btn-copy-vba" class="py-2 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium border border-slate-700 transition">Copy SW VBA</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Toast notification -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden bg-slate-900 text-yellow-300 border border-yellow-500/50 text-xs font-medium px-3.5 py-2 rounded-lg shadow-xl"></div>
+
+  <script>
+    (() => {
+      const DURATION = 12.0;
+      const H0 = 2.0;
+      const L1 = 3.0;
+      const L2 = 2.8;
+      const L_GRIP = 0.95;
+
+      // Keyframes: [t, j1Deg, radialReach, wristYWorld, gripMm, phase]
+      const KEYFRAMES = [
+        { t: 0.0,  j1: 0,   r: 2.5, y: 4.5,  grip: 18, phase: 'Home Pose' },
+        { t: 2.0,  j1: 0,   r: 4.2, y: 1.85, grip: 18, phase: 'Approach Pick' },
+        { t: 3.0,  j1: 0,   r: 4.2, y: 1.85, grip: 4,  phase: 'Grip Part (Mod Clmp)' },
+        { t: 5.0,  j1: 0,   r: 3.2, y: 4.2,  grip: 4,  phase: 'Lift Workpiece' },
+        { t: 7.0,  j1: 180, r: 3.2, y: 4.2,  grip: 4,  phase: 'Transfer Swing (A02)' },
+        { t: 9.0,  j1: 180, r: 4.2, y: 1.85, grip: 4,  phase: 'Lower to Place' },
+        { t: 10.0, j1: 180, r: 4.2, y: 1.85, grip: 18, phase: 'Release Part' },
+        { t: 12.0, j1: 0,   r: 2.5, y: 4.5,  grip: 18, phase: 'Return Home' }
+      ];
+
+      // State
+      let mode = 'auto'; // 'auto' | 'manual'
+      let playing = true;
+      let loop = true;
+      let speed = 1;
+      let timeSec = 0;
+      let wireframe = false;
+      let showTrail = true;
+      let exploded = false;
+      let explodeFactor = 0;
+      let manualJoints = { j1: 0, j2: 72, j3: -68, j4: 0, grip: 18 };
+
+      // DOM refs
+      const vp = document.getElementById('viewport');
+      const hudPhase = document.getElementById('hud-phase');
+      const hudTime = document.getElementById('hud-time');
+      const hudTcp = document.getElementById('hud-tcp');
+      const telJ1 = document.getElementById('tel-j1');
+      const telJ2 = document.getElementById('tel-j2');
+      const telJ3 = document.getElementById('tel-j3');
+      const telGrip = document.getElementById('tel-grip');
+
+      const tabAuto = document.getElementById('tab-auto');
+      const tabManual = document.getElementById('tab-manual');
+      const panelAuto = document.getElementById('panel-auto');
+      const panelManual = document.getElementById('panel-manual');
+
+      const btnPlay = document.getElementById('btn-play');
+      const btnReset = document.getElementById('btn-reset');
+      const btnLoop = document.getElementById('btn-loop');
+      const inTimeline = document.getElementById('in-timeline');
+      const lblScrub = document.getElementById('lbl-scrub');
+      const speedBtns = Array.from(document.querySelectorAll('.speed-btn'));
+
+      const inJ1 = document.getElementById('in-j1');
+      const inJ2 = document.getElementById('in-j2');
+      const inJ3 = document.getElementById('in-j3');
+      const inJ4 = document.getElementById('in-j4');
+      const inGrip = document.getElementById('in-grip');
+      const valJ1 = document.getElementById('val-j1');
+      const valJ2 = document.getElementById('val-j2');
+      const valJ3 = document.getElementById('val-j3');
+      const valJ4 = document.getElementById('val-j4');
+      const valGrip = document.getElementById('val-grip');
+
+      const btnWire = document.getElementById('btn-wireframe');
+      const btnTrail = document.getElementById('btn-trail');
+      const btnExplode = document.getElementById('btn-explode');
+      const btnCsv = document.getElementById('btn-export-csv');
+      const btnVba = document.getElementById('btn-copy-vba');
+      const toastEl = document.getElementById('toast');
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => toastEl.classList.add('hidden'), 2600);
+      }
+
+      // Three.js Setup
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      vp.appendChild(renderer.domElement);
+
+      // Lighting (CAD studio 3-point)
+      scene.add(new THREE.AmbientLight(0xdbe4ff, 0.55));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 0.95);
+      keyLight.position.set(8, 14, 10);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.near = 2;
+      keyLight.shadow.camera.far = 35;
+      keyLight.shadow.camera.left = -8;
+      keyLight.shadow.camera.right = 8;
+      keyLight.shadow.camera.top = 8;
+      keyLight.shadow.camera.bottom = -8;
+      scene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.4);
+      rimLight.position.set(-10, 6, -8);
+      scene.add(rimLight);
+
+      // Floor & CAD Grid
+      const floorGeo = new THREE.PlaneGeometry(24, 24);
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0x111620, roughness: 0.9, metalness: 0.1 });
+      const floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      const grid = new THREE.GridHelper(18, 18, 0x334155, 0x1e293b);
+      grid.position.y = 0.01;
+      scene.add(grid);
+
+      const axes = new THREE.AxesHelper(1.6);
+      axes.position.set(-6.5, 0.02, 4.5);
+      scene.add(axes);
+
+      // Materials (matching solidwork vision.jpg BOM palette)
+      const matYellow = new THREE.MeshStandardMaterial({ color: 0xc9c42c, roughness: 0.38, metalness: 0.35 });
+      const matDark = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.5, metalness: 0.45 });
+      const matSteel = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.75 });
+      const matStation = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.2 });
+      const matPart = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.3, metalness: 0.25 });
+      const allArmMats = [matYellow, matDark, matSteel, matPart];
+
+      function addMesh(parent, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, z);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+      }
+
+      // Pick & Place Stations
+      const pickSt = addMesh(scene, new THREE.BoxGeometry(1.7, 0.6, 1.7), matStation, -4.2, 0.3, 0);
+      addMesh(pickSt, new THREE.BoxGeometry(1.74, 0.06, 1.74), matSteel, 0, 0.28, 0);
+
+      const placeSt = addMesh(scene, new THREE.BoxGeometry(1.7, 0.6, 1.7), matStation, 4.2, 0.3, 0);
+      addMesh(placeSt, new THREE.BoxGeometry(1.74, 0.06, 1.74), matSteel, 0, 0.28, 0);
+
+      // Workpiece Cube (60mm = 0.6 units)
+      const workpiece = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), matPart);
+      workpiece.castShadow = true;
+      workpiece.receiveShadow = true;
+      workpiece.position.set(-4.2, 0.9, 0);
+      scene.add(workpiece);
+
+      // === ROBOTIC ARM ASSEMBLY ===
+      // 1. Fixed Base Pedestal (Block1-1-3)
+      const baseGroup = new THREE.Group();
+      scene.add(baseGroup);
+      addMesh(baseGroup, new THREE.BoxGeometry(2.0, 0.22, 2.0), matYellow, 0, 0.11, 0);
+      addMesh(baseGroup, new THREE.BoxGeometry(1.45, 0.85, 1.45), matYellow, 0, 0.62, 0);
+      addMesh(baseGroup, new THREE.CylinderGeometry(0.72, 0.78, 0.28, 28), matDark, 0, 1.12, 0);
+      // Corner bolts (ISO 4762 M8)
+      [[-0.82, -0.82], [0.82, -0.82], [-0.82, 0.82], [0.82, 0.82]].forEach(([bx, bz]) => {
+        addMesh(baseGroup, new THREE.CylinderGeometry(0.06, 0.06, 0.12, 12), matSteel, bx, 0.25, bz);
+      });
+
+      // 2. Rotating Turret (A02) — J1 Yaw around Y
+      const turretGroup = new THREE.Group();
+      scene.add(turretGroup);
+      addMesh(turretGroup, new THREE.CylinderGeometry(0.66, 0.68, 0.55, 28), matYellow, 0, 1.48, 0);
+      addMesh(turretGroup, new THREE.BoxGeometry(0.95, 0.78, 0.86), matYellow, 0, 1.98, 0);
+      // Servo Cap 1 & 2 (Items 3 & 4) on sides of A02
+      const servoCap1 = addMesh(turretGroup, new THREE.CylinderGeometry(0.42, 0.42, 0.24, 24), matDark, 0, 2.0, 0.56, Math.PI / 2, 0, 0);
+      const servoCap2 = addMesh(turretGroup, new THREE.CylinderGeometry(0.42, 0.42, 0.24, 24), matYellow, 0, 2.0, -0.56, Math.PI / 2, 0, 0);
+
+      // 3. Lower Arm / Shoulder Link (A03-2-1 + ArmCover) — J2 Pitch around Z
+      const shoulderGroup = new THREE.Group();
+      shoulderGroup.position.set(0, H0, 0);
+      turretGroup.add(shoulderGroup);
+
+      const lowerArmMeshGroup = new THREE.Group();
+      shoulderGroup.add(lowerArmMeshGroup);
+      addMesh(lowerArmMeshGroup, new THREE.BoxGeometry(L1, 0.58, 0.42), matYellow, -L1 / 2, 0, 0);
+      addMesh(lowerArmMeshGroup, new THREE.CylinderGeometry(0.36, 0.36, 0.48, 24), matYellow, 0, 0, 0, Math.PI / 2, 0, 0);
+      addMesh(lowerArmMeshGroup, new THREE.CylinderGeometry(0.34, 0.34, 0.48, 24), matYellow, -L1, 0, 0, Math.PI / 2, 0, 0);
+      // ArmCover plate (Item 6) + bolts
+      const armCover = addMesh(lowerArmMeshGroup, new THREE.BoxGeometry(L1 - 0.35, 0.42, 0.08), matDark, -L1 / 2, 0, 0.24);
+      for (let i = 0; i < 6; i++) {
+        addMesh(armCover, new THREE.CylinderGeometry(0.03, 0.03, 0.06, 8), matSteel, -1.05 + i * 0.42, 0.14, 0.04, Math.PI / 2, 0, 0);
+        addMesh(armCover, new THREE.CylinderGeometry(0.03, 0.03, 0.06, 8), matSteel, -1.05 + i * 0.42, -0.14, 0.04, Math.PI / 2, 0, 0);
+      }
+
+      // 4. Upper Arm / Forearm (A05-2-2 + A04-2-5 + Arm Cover 2) — J3 Pitch around Z
+      const elbowGroup = new THREE.Group();
+      elbowGroup.position.set(-L1, 0, 0);
+      shoulderGroup.add(elbowGroup);
+
+      const upperArmMeshGroup = new THREE.Group();
+      elbowGroup.add(upperArmMeshGroup);
+      // Elbow motor housing (A04-2-5)
+      addMesh(upperArmMeshGroup, new THREE.CylinderGeometry(0.38, 0.38, 0.54, 24), matDark, 0, 0, 0, Math.PI / 2, 0, 0);
+      addMesh(upperArmMeshGroup, new THREE.BoxGeometry(0.7, 0.56, 0.52), matYellow, 0.35, 0.06, 0);
+      // Forearm beam (A05-2-2)
+      addMesh(upperArmMeshGroup, new THREE.BoxGeometry(L2, 0.46, 0.42), matYellow, -L2 / 2, 0, 0);
+      // Arm Cover 2 (Item 10)
+      addMesh(upperArmMeshGroup, new THREE.BoxGeometry(0.95, 0.1, 0.44), matDark, -L2 * 0.38, 0.26, 0);
+
+      // 5. Wrist & Parallel Gripper (Head Rot ND, Mod Base, Mod SL, Mod Clmp, Mod Clmp ND)
+      const wristGroup = new THREE.Group();
+      wristGroup.position.set(-L2, 0, 0);
+      elbowGroup.add(wristGroup);
+
+      const gripperBody = new THREE.Group();
+      wristGroup.add(gripperBody);
+      // Head Rot ND (13) & Mod Base (17)
+      addMesh(gripperBody, new THREE.CylinderGeometry(0.24, 0.24, 0.36, 20), matDark, 0, 0, 0, Math.PI / 2, 0, 0);
+      addMesh(gripperBody, new THREE.CylinderGeometry(0.16, 0.18, 0.32, 20), matYellow, 0, -0.26, 0);
+      // Mod SL rail & Mod Prov guide rods (14, 16)
+      addMesh(gripperBody, new THREE.BoxGeometry(0.96, 0.16, 0.28), matDark, 0, -0.48, 0);
+      addMesh(gripperBody, new THREE.CylinderGeometry(0.03, 0.03, 0.92, 10), matSteel, 0, -0.52, 0.11, 0, 0, Math.PI / 2);
+      addMesh(gripperBody, new THREE.CylinderGeometry(0.03, 0.03, 0.92, 10), matSteel, 0, -0.52, -0.11, 0, 0, Math.PI / 2);
+
+      // Sliding Parallel Jaws (Mod Clmp 18 + Mod Clmp ND 19)
+      const jawLeft = new THREE.Group();
+      jawLeft.position.set(-0.36, -0.78, 0);
+      gripperBody.add(jawLeft);
+      addMesh(jawLeft, new THREE.BoxGeometry(0.11, 0.52, 0.22), matDark, 0, 0, 0);
+      addMesh(jawLeft, new THREE.BoxGeometry(0.05, 0.26, 0.2), matYellow, 0.07, -0.12, 0);
+
+      const jawRight = new THREE.Group();
+      jawRight.position.set(0.36, -0.78, 0);
+      gripperBody.add(jawRight);
+      addMesh(jawRight, new THREE.BoxGeometry(0.11, 0.52, 0.22), matDark, 0, 0, 0);
+      addMesh(jawRight, new THREE.BoxGeometry(0.05, 0.26, 0.2), matYellow, -0.07, -0.12, 0);
+
+      // Virtual Tool Center Point (TCP) for gripping the workpiece
+      const tcpAnchor = new THREE.Object3D();
+      tcpAnchor.position.set(0, -L_GRIP, 0);
+      gripperBody.add(tcpAnchor);
+
+      // Kinematics helpers
+      function easeInOut(u) {
+        const c = Math.max(0, Math.min(1, u));
+        return 0.5 - 0.5 * Math.cos(Math.PI * c);
+      }
+
+      function sampleCycle(t) {
+        const tc = ((t % DURATION) + DURATION) % DURATION;
+        let i = 0;
+        while (i < KEYFRAMES.length - 2 && tc > KEYFRAMES[i + 1].t) i++;
+        const a = KEYFRAMES[i];
+        const b = KEYFRAMES[i + 1];
+        const u = easeInOut((tc - a.t) / (b.t - a.t || 1));
+        return {
+          t: tc,
+          j1: a.j1 + (b.j1 - a.j1) * u,
+          r: a.r + (b.r - a.r) * u,
+          y: a.y + (b.y - a.y) * u,
+          grip: a.grip + (b.grip - a.grip) * u,
+          phase: b.phase
+        };
+      }
+
+      function solveIK(r, yWorld) {
+        const dy = yWorld - H0;
+        const dRaw = Math.hypot(r, dy);
+        const d = Math.max(Math.abs(L1 - L2) + 0.08, Math.min(L1 + L2 - 0.08, dRaw));
+        const cosQ2 = (d * d - L1 * L1 - L2 * L2) / (2 * L1 * L2);
+        const q2 = -Math.acos(Math.max(-1, Math.min(1, cosQ2))); // elbow-up
+        const phi = Math.atan2(dy, r);
+        const psi = Math.atan2(L2 * Math.sin(-q2), L1 + L2 * Math.cos(-q2));
+        const q1 = phi + psi;
+        return {
+          q1Deg: (q1 * 180) / Math.PI,
+          q2Deg: (q2 * 180) / Math.PI
+        };
+      }
+
+      // 3D Trajectory Line
+      const trajPts = [];
+      for (let s = 0; s <= DURATION; s += 0.12) {
+        const st = sampleCycle(s);
+        const rad = (st.j1 * Math.PI) / 180;
+        const x = -st.r * Math.cos(rad);
+        const z = st.r * Math.sin(rad);
+        const y = st.y - L_GRIP;
+        trajPts.push(new THREE.Vector3(x, y, z));
+      }
+      const trajGeo = new THREE.BufferGeometry().setFromPoints(trajPts);
+      const trajMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.7 });
+      const trajLine = new THREE.Line(trajGeo, trajMat);
+      scene.add(trajLine);
+
+      // Custom Orbit / Pan / Zoom Camera Controller
+      const camState = {
+        theta: 0.68,
+        phi: 1.05,
+        radius: 12.2,
+        target: new THREE.Vector3(0, 2.2, 0),
+        dragging: false,
+        panning: false,
+        lastX: 0,
+        lastY: 0
+      };
+
+      function updateCamera() {
+        const sinPhi = Math.sin(camState.phi);
+        camera.position.set(
+          camState.target.x + camState.radius * sinPhi * Math.sin(camState.theta),
+          camState.target.y + camState.radius * Math.cos(camState.phi),
+          camState.target.z + camState.radius * sinPhi * Math.cos(camState.theta)
+        );
+        camera.lookAt(camState.target);
+      }
+
+      function setCamPreset(theta, phi, radius) {
+        camState.theta = theta;
+        camState.phi = phi;
+        camState.radius = radius;
+        camState.target.set(0, 2.2, 0);
+        updateCamera();
+      }
+
+      vp.addEventListener('pointerdown', e => {
+        camState.dragging = true;
+        camState.panning = (e.button === 2 || e.shiftKey);
+        camState.lastX = e.clientX;
+        camState.lastY = e.clientY;
+        vp.setPointerCapture(e.pointerId);
+      });
+      vp.addEventListener('pointermove', e => {
+        if (!camState.dragging) return;
+        const dx = e.clientX - camState.lastX;
+        const dy = e.clientY - camState.lastY;
+        camState.lastX = e.clientX;
+        camState.lastY = e.clientY;
+        if (camState.panning) {
+          camState.target.x -= dx * 0.012;
+          camState.target.y += dy * 0.012;
+        } else {
+          camState.theta -= dx * 0.008;
+          camState.phi = Math.max(0.18, Math.min(Math.PI / 2 - 0.04, camState.phi - dy * 0.008));
+        }
+        updateCamera();
+      });
+      vp.addEventListener('pointerup', () => { camState.dragging = false; });
+      vp.addEventListener('contextmenu', e => e.preventDefault());
+      vp.addEventListener('wheel', e => {
+        e.preventDefault();
+        camState.radius = Math.max(5.5, Math.min(22, camState.radius + e.deltaY * 0.008));
+        updateCamera();
+      }, { passive: false });
+
+      document.getElementById('cam-iso').addEventListener('click', () => setCamPreset(0.68, 1.05, 12.2));
+      document.getElementById('cam-front').addEventListener('click', () => setCamPreset(0, 1.38, 12.2));
+      document.getElementById('cam-top').addEventListener('click', () => setCamPreset(0, 0.2, 13.5));
+      document.getElementById('cam-side').addEventListener('click', () => setCamPreset(Math.PI / 2, 1.32, 12.0));
+
+      // Display Toggles
+      btnWire.addEventListener('click', () => {
+        wireframe = !wireframe;
+        allArmMats.forEach(m => { m.wireframe = wireframe; });
+        btnWire.classList.toggle('bg-yellow-500/20', wireframe);
+        btnWire.classList.toggle('text-yellow-300', wireframe);
+        btnWire.classList.toggle('border-yellow-500/50', wireframe);
+      });
+
+      btnTrail.addEventListener('click', () => {
+        showTrail = !showTrail;
+        trajLine.visible = showTrail;
+        btnTrail.classList.toggle('bg-yellow-500/20', showTrail);
+        btnTrail.classList.toggle('text-yellow-300', showTrail);
+        btnTrail.classList.toggle('border-yellow-500/50', showTrail);
+      });
+
+      btnExplode.addEventListener('click', () => {
+        exploded = !exploded;
+        btnExplode.classList.toggle('bg-yellow-500/20', exploded);
+        btnExplode.classList.toggle('text-yellow-300', exploded);
+        btnExplode.classList.toggle('border-yellow-500/50', exploded);
+      });
+
+      // Mode tabs
+      function setMode(next) {
+        mode = next;
+        const isAuto = mode === 'auto';
+        tabAuto.className = isAuto
+          ? 'py-1.5 text-xs font-semibold rounded-md bg-yellow-400 text-slate-950 transition'
+          : 'py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition';
+        tabManual.className = !isAuto
+          ? 'py-1.5 text-xs font-semibold rounded-md bg-yellow-400 text-slate-950 transition'
+          : 'py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition';
+        panelAuto.classList.toggle('hidden', !isAuto);
+        panelAuto.classList.toggle('flex', isAuto);
+        panelManual.classList.toggle('hidden', isAuto);
+        panelManual.classList.toggle('flex', !isAuto);
+      }
+
+      tabAuto.addEventListener('click', () => setMode('auto'));
+      tabManual.addEventListener('click', () => setMode('manual'));
+
+      // Auto transport controls
+      btnPlay.addEventListener('click', () => {
+        playing = !playing;
+        btnPlay.textContent = playing ? 'Pause' : 'Play';
+      });
+      btnReset.addEventListener('click', () => {
+        timeSec = 0;
+        inTimeline.value = '0';
+      });
+      btnLoop.addEventListener('click', () => {
+        loop = !loop;
+        btnLoop.textContent = loop ? 'Loop: On' : 'Loop: Off';
+        btnLoop.classList.toggle('bg-emerald-500/20', loop);
+        btnLoop.classList.toggle('text-emerald-300', loop);
+      });
+      inTimeline.addEventListener('input', () => {
+        playing = false;
+        btnPlay.textContent = 'Play';
+        timeSec = parseFloat(inTimeline.value);
+      });
+      speedBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          speed = parseFloat(btn.dataset.speed);
+          speedBtns.forEach(b => {
+            const active = parseFloat(b.dataset.speed) === speed;
+            b.className = active
+              ? 'speed-btn px-2 py-1 text-xs rounded bg-yellow-400 text-slate-950 font-semibold'
+              : 'speed-btn px-2 py-1 text-xs rounded bg-slate-800 text-slate-300 hover:bg-slate-700';
+          });
+        });
+      });
+
+      // Manual joint sliders
+      function bindManual(input, key, labelEl, suffix) {
+        input.addEventListener('input', () => {
+          manualJoints[key] = parseFloat(input.value);
+          labelEl.textContent = `${manualJoints[key]}${suffix}`;
+        });
+      }
+      bindManual(inJ1, 'j1', valJ1, '°');
+      bindManual(inJ2, 'j2', valJ2, '°');
+      bindManual(inJ3, 'j3', valJ3, '°');
+      bindManual(inJ4, 'j4', valJ4, '°');
+      bindManual(inGrip, 'grip', valGrip, ' mm');
+
+      // Export SOLIDWORKS CSV Motor Profile
+      btnCsv.addEventListener('click', () => {
+        const rows = ['Time_s,J1_A02_deg,J2_A03_deg,J3_A05_deg,J4_HeadRot_deg,Gripper_ModClmp_mm,Phase'];
+        for (let s = 0; s <= DURATION + 0.001; s += 0.25) {
+          const st = sampleCycle(Math.min(DURATION, s));
+          const ik = solveIK(st.r, st.y);
+          const j4 = -(ik.q1Deg + ik.q2Deg);
+          rows.push([
+            s.toFixed(2),
+            st.j1.toFixed(2),
+            ik.q1Deg.toFixed(2),
+            ik.q2Deg.toFixed(2),
+            j4.toFixed(2),
+            st.grip.toFixed(1),
+            `"${st.phase}"`
+          ].join(','));
+        }
+        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'solidworks_pick_and_place_profile.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('Downloaded solidworks_pick_and_place_profile.csv');
+      });
+
+      // Copy SOLIDWORKS VBA Macro Starter
+      btnVba.addEventListener('click', () => {
+        const vba = `' SOLIDWORKS Pick-and-Place Motion Study Macro (Industry Robotic Arm)
+Dim swApp As SldWorks.SldWorks
+Dim swModel As SldWorks.ModelDoc2
+Sub main()
+    Set swApp = Application.SldWorks
+    Set swModel = swApp.ActiveDoc
+    ' Drive Angle Mates: J1_A02 (0->180 deg), J2_A03, J3_A05, Gripper_ModClmp (18->4 mm)
+    Dim swMotionMgr As Object
+    Set swMotionMgr = swModel.Extension.GetMotionStudyManager
+    Dim swStudy As Object
+    Set swStudy = swMotionMgr.GetMotionStudy("Motion Study 1")
+    swStudy.StudyType = 1 ' 1 = Basic Motion
+    swStudy.SetDuration 12#
+    swStudy.Calculate
+    swStudy.Play
+End Sub`;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(vba).then(() => showToast('Copied SOLIDWORKS VBA macro to clipboard')).catch(() => fallbackCopy(vba));
+        } else {
+          fallbackCopy(vba);
+        }
+      });
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('Copied SOLIDWORKS VBA macro to clipboard'); } catch (_) {}
+        ta.remove();
+      }
+
+      // Resize handling
+      function resize() {
+        const w = vp.clientWidth || 640;
+        const h = vp.clientHeight || 420;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+      updateCamera();
+
+      // Main animation loop
+      const tmpPos = new THREE.Vector3();
+      let prevMs = 0;
+
+      function animate(ts) {
+        requestAnimationFrame(animate);
+        const dt = prevMs ? Math.min(0.05, (ts - prevMs) / 1000) : 1 / 60;
+        prevMs = ts;
+
+        if (mode === 'auto' && playing) {
+          timeSec += dt * speed;
+          if (timeSec >= DURATION) {
+            if (loop) {
+              timeSec = timeSec % DURATION;
+            } else {
+              timeSec = DURATION;
+              playing = false;
+              btnPlay.textContent = 'Play';
+            }
+          }
+          inTimeline.value = timeSec.toFixed(2);
+        }
+
+        // Smooth explode animation (matches solidwork vision.jpg exploded view)
+        const targetExplode = exploded ? 1 : 0;
+        explodeFactor += (targetExplode - explodeFactor) * Math.min(1, dt * 8);
+        turretGroup.position.y = explodeFactor * 0.55;
+        servoCap1.position.z = 0.56 + explodeFactor * 0.75;
+        servoCap2.position.z = -0.56 - explodeFactor * 0.75;
+        armCover.position.z = 0.24 + explodeFactor * 0.65;
+        upperArmMeshGroup.position.x = -explodeFactor * 0.35;
+        gripperBody.position.y = -explodeFactor * 0.55;
+
+        let j1Deg, j2Deg, j3Deg, j4Deg, gripMm, phaseName;
+        if (mode === 'auto') {
+          const st = sampleCycle(timeSec);
+          const ik = solveIK(st.r, st.y);
+          j1Deg = st.j1;
+          j2Deg = ik.q1Deg;
+          j3Deg = ik.q2Deg;
+          j4Deg = 0; // auto-leveled vertically
+          gripMm = st.grip;
+          phaseName = st.phase;
+        } else {
+          j1Deg = manualJoints.j1;
+          j2Deg = manualJoints.j2;
+          j3Deg = manualJoints.j3;
+          j4Deg = manualJoints.j4;
+          gripMm = manualJoints.grip;
+          phaseName = 'Manual Joint Jog';
+        }
+
+        const j1Rad = (j1Deg * Math.PI) / 180;
+        const j2Rad = (j2Deg * Math.PI) / 180;
+        const j3Rad = (j3Deg * Math.PI) / 180;
+        const j4Rad = (j4Deg * Math.PI) / 180;
+
+        turretGroup.rotation.y = j1Rad;
+        shoulderGroup.rotation.z = -j2Rad;
+        elbowGroup.rotation.z = -j3Rad;
+        wristGroup.rotation.z = j2Rad + j3Rad + j4Rad;
+
+        const jawHalf = 0.355 + ((gripMm - 4) / 14) * 0.14;
+        jawLeft.position.x = -jawHalf;
+        jawRight.position.x = jawHalf;
+
+        scene.updateMatrixWorld(true);
+        tcpAnchor.getWorldPosition(tmpPos);
+
+        // Workpiece coupling
+        if (mode === 'auto') {
+          if (timeSec >= 2.8 && timeSec <= 9.3) {
+            workpiece.position.copy(tmpPos);
+            workpiece.rotation.y = j1Rad;
+          } else if (timeSec > 9.3 && timeSec < 11.7) {
+            workpiece.position.set(4.2, 0.9, 0);
+            workpiece.rotation.y = 0;
+          } else {
+            workpiece.position.set(-4.2, 0.9, 0);
+            workpiece.rotation.y = 0;
+          }
+        } else {
+          if (gripMm <= 6 && tmpPos.distanceTo(workpiece.position) < 0.75) {
+            workpiece.position.copy(tmpPos);
+            workpiece.rotation.y = j1Rad;
+          }
+        }
+
+        // Update HUD & Telemetry
+        hudPhase.textContent = phaseName;
+        hudTime.textContent = `${timeSec.toFixed(2)} s`;
+        lblScrub.textContent = `${timeSec.toFixed(2)} s`;
+        hudTcp.textContent = `X ${Math.round(tmpPos.x * 100)} · Y ${Math.round(tmpPos.y * 100)} · Z ${Math.round(tmpPos.z * 100)} mm`;
+        telJ1.textContent = `${j1Deg.toFixed(1)}°`;
+        telJ2.textContent = `${j2Deg.toFixed(1)}°`;
+        telJ3.textContent = `${j3Deg.toFixed(1)}°`;
+        telGrip.textContent = gripMm <= 6 ? `Closed ${Math.round(gripMm)} mm` : `Open ${Math.round(gripMm)} mm`;
+
+        renderer.render(scene, camera);
+      }
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
